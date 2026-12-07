@@ -1,0 +1,10 @@
+# هرگز credential ها را کامیت نکنید!
+cookies.txt
+session.json
+data/
+auth/
+*.log
+__pycache__/
+*.pyc
+waasolver-*
+*.exe

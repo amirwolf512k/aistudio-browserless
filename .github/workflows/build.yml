@@ -1,0 +1,104 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+env:
+  UPSTREAM_COMMIT: 5deae85ad37f6073cd475d3f5e5b6c77c6da0181
+  SPIDERMONKEY: v158.0.1-aistudio2api.2
+  LIBWEBP: v1.6.0-aistudio2api.1
+  ZIG: 0.16.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-amd64, goos: linux, goarch: amd64 }
+          - { target: linux-arm64, goos: linux, goarch: arm64 }
+          - { target: windows-amd64, goos: windows, goarch: amd64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: false
+
+      - name: Clone upstream and apply waasolver
+        run: |
+          git clone --quiet https://github.com/Mag1cFall/AIStudio2API upstream
+          cd upstream
+          git checkout ${{ env.UPSTREAM_COMMIT }}
+          cp ../src/waasolver.go internal/aistudio/waasolver.go
+          mkdir -p cmd/waasolver
+          cp ../src/waasolver-main.go cmd/waasolver/main.go
+
+      - name: Install toolchain and static libraries
+        run: |
+          set -e
+          # zig (linux targets) + llvm-mingw (windows target)
+          curl -fsSL "https://ziglang.org/download/${ZIG}/zig-$(uname -m)-linux-${ZIG}.tar.xz" | tar -xJ -C /opt
+          mv /opt/zig-* /opt/zig
+          if [ "${{ matrix.target }}" = "windows-amd64" ]; then
+            curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64.tar.xz" | tar -xJ -C /opt
+            mv /opt/llvm-mingw-* /opt/llvm-mingw
+          fi
+          # SpiderMonkey (و برای ویندوز libwebp) — هر tarball بدون پوشه‌ی ریشه باز می‌شود
+          mkdir -p /opt/libs/sm /opt/libs/webp
+          curl -fsSL "https://github.com/Mag1cFall/firefox/releases/download/${SPIDERMONKEY}/spidermonkey-${SPIDERMONKEY}-${{ matrix.target }}.tar.gz" | tar -xz -C /opt/libs/sm
+          if [ "${{ matrix.target }}" = "windows-amd64" ]; then
+            curl -fsSL "https://github.com/Mag1cFall/libwebp/releases/download/${LIBWEBP}/libwebp-${LIBWEBP}-windows-amd64.tar.gz" | tar -xz -C /opt/libs/webp
+          fi
+          ls /opt/libs/sm /opt/libs/webp 2>/dev/null
+
+      - name: Build
+        working-directory: upstream
+        run: |
+          set -e
+          export CGO_ENABLED=1 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }}
+          OUT="waasolver-${{ matrix.target }}"
+          case "${{ matrix.target }}" in
+            linux-amd64)
+              export CGO_CPPFLAGS="-I/opt/libs/sm/include" CGO_LDFLAGS="-L/opt/libs/sm/lib"
+              export CC="/opt/zig/zig cc -target x86_64-linux-musl" CXX="/opt/zig/zig c++ -target x86_64-linux-musl"
+              go build -trimpath -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$OUT" ./cmd/waasolver ;;
+            linux-arm64)
+              export CGO_CPPFLAGS="-I/opt/libs/sm/include" CGO_LDFLAGS="-L/opt/libs/sm/lib"
+              export CC="/opt/zig/zig cc -target aarch64-linux-musl" CXX="/opt/zig/zig c++ -target aarch64-linux-musl"
+              go build -trimpath -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$OUT" ./cmd/waasolver ;;
+            windows-amd64)
+              export CGO_CPPFLAGS="-I/opt/libs/sm/include -I/opt/libs/webp/include" CGO_LDFLAGS="-L/opt/libs/sm/lib -L/opt/libs/webp/lib"
+              export CC=/opt/llvm-mingw/bin/x86_64-w64-mingw32-clang CXX=/opt/llvm-mingw/bin/x86_64-w64-mingw32-clang++
+              go build -trimpath -ldflags="-s -w -extldflags '-Wl,--gc-sections -Wl,--icf=safe'" -o "$OUT.exe" ./cmd/waasolver
+              OUT="$OUT.exe" ;;
+          esac
+          ls -la "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waasolver-${{ matrix.target }}
+          path: upstream/waasolver-${{ matrix.target }}*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && ls -la
+          tag="${GITHUB_REF_NAME}"
+          gh release create "$tag" --title "$tag" --generate-notes ./*
