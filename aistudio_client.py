@@ -154,11 +154,20 @@ class AIStudioClient:
                  solver="http://127.0.0.1:8787", api_key=DEFAULT_API_KEY,
                  proxy=None, timeout=180):
         source = cookie_header
-        if not source and cookie_file and os.path.exists(cookie_file):
-            with open(cookie_file, "r", encoding="utf-8") as f:
-                source = f.read()
+        if not source and cookie_file:
+            if not os.path.exists(cookie_file):
+                # نام رایج دیگر (cookie.txt) هم امتحان شود
+                fallback = os.path.join(os.path.dirname(cookie_file) or ".", "cookie.txt")
+                if os.path.exists(fallback):
+                    cookie_file = fallback
+            if os.path.exists(cookie_file):
+                with open(cookie_file, "r", encoding="utf-8") as f:
+                    source = f.read()
         if not source:
-            raise SystemExit("خطا: کوکی داده نشد — از -cookie یا -cookie-file استفاده کنید")
+            raise SystemExit(
+                f"خطا: کوکی داده نشد — فایل «{os.path.basename(cookie_file)}» کنار اسکریپت نیست.\n"
+                "یا فایل کوکی را «cookies.txt» نام‌گذاری کنید، یا با --cookie-file بدهید،"
+                " یا با افزونه‌ی مرورگر --cookie بفرستید.")
         self.state = CookieState(parse_cookie_header(source))
         self.state.validate()
         self.solver = solver.rstrip("/")
