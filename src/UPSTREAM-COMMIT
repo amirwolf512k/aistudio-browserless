@@ -1,11 +1,12 @@
-5deae85ad37f6073cd475d3f5e5b6c77c6da0181
-feat: Live 标准端点、Build 新协议、Voice Design 试用页与桌面窗口卡顿修复 (2026-12-03)
+بیلد از آخرین کامیتِ main پروژه‌ی AIStudio2API انجام می‌شود (پین حذف شد):
+https://github.com/Mag1cFall/AIStudio2API
 
-باینری‌های این ریلیز با این کامیت AIStudio2API ساخته شده‌اند:
-https://github.com/Mag1cFall/AIStudio2API/commit/5deae85ad37f6073cd475d3f5e5b6c77c6da0181
+هر push به این ریپو، تازه‌ترین upstream را clone و بیلد می‌کند.
+اگر upstream ساختار internal را تغییر دهد، ممکن است src/waasolver.go
+نیاز به اصلاح داشته باشد.
 
-کتابخانه‌ها: spidermonkey-v158.0.1-aistudio2api.2 (Mag1cFall/firefox) + libwebp v1.6.0-aistudio2api.1
+کتابخانه‌ها (پین شده):
+spidermonkey-v158.0.1-aistudio2api.2 (Mag1cFall/firefox)
+libwebp v1.6.0-aistudio2api.1 (Mag1cFall/libwebp)
 
-برای آپدیت به نسخه‌ی جدید upstream:
-1) این فایل را با کامیت جدید عوض کنید
-2) workflow خودش دوباره بیلد می‌کند؛ اگر internal API تغییر کرده باشد شاید src/waasolver.go هم نیاز به اصلاح داشته باشد
+آخرین بیلد موفق با پینِ قبلی: 5deae85 (2026-12-03)

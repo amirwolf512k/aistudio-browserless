@@ -7,7 +7,6 @@ on:
   workflow_dispatch:
 
 env:
-  UPSTREAM_COMMIT: 5deae85ad37f6073cd475d3f5e5b6c77c6da0181
   SPIDERMONKEY: v158.0.1-aistudio2api.2
   LIBWEBP: v1.6.0-aistudio2api.1
   ZIG: 0.16.0
@@ -24,19 +23,18 @@ jobs:
           - { target: windows-amd64, goos: windows, goarch: amd64 }
     steps:
       - uses: actions/checkout@v4
+
+      - name: Clone upstream (latest main) and apply waasolver
+        run: |
+          git clone --quiet --depth 1 https://github.com/Mag1cFall/AIStudio2API upstream
+          cp src/waasolver.go upstream/internal/aistudio/waasolver.go
+          mkdir -p upstream/cmd/waasolver
+          cp src/waasolver-main.go upstream/cmd/waasolver/main.go
+
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.27'
+          go-version-file: upstream/go.mod
           cache: false
-
-      - name: Clone upstream and apply waasolver
-        run: |
-          git clone --quiet https://github.com/Mag1cFall/AIStudio2API upstream
-          cd upstream
-          git checkout ${{ env.UPSTREAM_COMMIT }}
-          cp ../src/waasolver.go internal/aistudio/waasolver.go
-          mkdir -p cmd/waasolver
-          cp ../src/waasolver-main.go cmd/waasolver/main.go
 
       - name: Install toolchain and static libraries
         run: |
