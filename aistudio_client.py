@@ -56,9 +56,58 @@ SAFETY_DEFAULT = [[None, None, 7, 5], [None, None, 8, 5],
 
 
 def parse_cookie_header(header: str) -> dict:
-    """رشته‌ی هدر Cookie را به dict تبدیل می‌کند (فقط جفت‌های name=value)."""
+    """کوکی‌ها را از سه فرمت می‌خواند (مثل waasolver):
+    ۱) هدر خام Cookie:  name=value; name2=value2
+    ۲) فایل Netscape cookies.txt (خروجی افزونه‌ی «Get cookies.txt»)
+    ۳) JSON افزونه‌ی Cookie-Editor
+    """
+    text = (header or "").strip()
+    if not text:
+        return {}
+
+    # ۱) JSON افزونه‌ی Cookie-Editor
+    if text.startswith("[") or text.startswith("{"):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            raise SystemExit("خطا: فایل کوکی JSON است ولی معتبر نیست — دوباره از افزونه خروجی بگیرید")
+        if isinstance(data, dict):  # برخی خروجی‌ها {cookies: [...]} اند
+            data = data.get("cookies", [])
+        if not isinstance(data, list):
+            raise SystemExit("خطا: ساختار JSON کوکی شناسایی نشد")
+        cookies = {}
+        for item in data:
+            if isinstance(item, dict) and item.get("name") and item.get("value") is not None:
+                cookies[item["name"]] = item["value"]
+        if not cookies:
+            raise SystemExit("خطا: در فایل JSON هیچ کوکی‌ای پیدا نشد")
+        return cookies
+
+    # ۲) فایل Netscape: هر خط ۷ ستون جداشده با tab
+    #    domain  include_subdomains  path  secure  expiry  name  value
+    rows = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or (s.startswith("#") and not s.startswith("#HttpOnly_")):
+            continue  # خط خالی یا کامنت ساده
+        if s.startswith("#HttpOnly_"):
+            s = s[len("#HttpOnly_"):]
+        fields = s.split("\t")
+        if len(fields) >= 7:
+            rows.append(fields)
+    if rows:
+        # اگر کوکیِ چند دامنه در فایل است، فقط دامنه‌های گوگل را نگه دار
+        google_rows = [f for f in rows if "google.com" in f[0]]
+        cookies = {}
+        for f in (google_rows or rows):
+            name, value = f[5].strip(), f[6].strip()
+            if name:
+                cookies[name] = value
+        return cookies
+
+    # ۳) هدر خام Cookie
     cookies = {}
-    for part in header.strip().split(";"):
+    for part in text.replace("\n", " ").split(";"):
         part = part.strip()
         if not part or "=" not in part:
             continue
@@ -441,7 +490,8 @@ def main():
     parser.add_argument("-m", "--model", default="gemini-2.5-flash")
     parser.add_argument("-s", "--system", default=None, help="دستورالعمل سیستم")
     parser.add_argument("--cookie", default=None, help="هدر Cookie به‌صورت یک خط")
-    parser.add_argument("--cookie-file", default=DEFAULT_COOKIE_FILE)
+    parser.add_argument("--cookie-file", default=DEFAULT_COOKIE_FILE,
+                        help="فایل کوکی: هدر خام، Netscape cookies.txt یا JSON افزونه‌ی Cookie-Editor")
     parser.add_argument("--solver", default="http://127.0.0.1:8787")
     parser.add_argument("--proxy", default=None, help="مثلاً socks5h://127.0.0.1:1080")
     parser.add_argument("--temperature", type=float, default=1.0)

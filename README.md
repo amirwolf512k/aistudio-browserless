@@ -89,6 +89,8 @@ pip install requests
 python aistudio_client.py "سلام، خودت را معرفی کن"
 ```
 
+فایل `cookies.txt` کلاینت همان فایل دیمن است و هر سه فرمت را می‌خواند: هدر خام، Netscape `cookies.txt` (خروجی افزونه‌ی «Get cookies.txt») و JSON افزونه‌ی Cookie-Editor. اگر فایل شما `cookie.txt` (بدون s) نام دارد، کلاینت خودش آن را پیدا می‌کند.
+
 پارامترها:
 
 ```bash
