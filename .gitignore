@@ -6,5 +6,5 @@ auth/
 *.log
 __pycache__/
 *.pyc
-waasolver-*
+/waasolver-*
 *.exe
