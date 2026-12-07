@@ -16,6 +16,11 @@ aistudio_client.py — کلاینت بدون مرورگر برای Google AI Stu
          python aistudio_client.py --model gemini-2.5-flash --system "You are helpful" "what is 2+2?"
 
 مهم:
+    - کلاینت با هر درخواست هدر «Cookie» را هم می‌فرستد. بدون این هدر، endpoint
+      با HTTP 401 «CREDENTIALS_MISSING» جواب می‌دهد (این دقیقاً همان خطای قبلی
+      بود: upstream AIStudio2API همیشه Cookie می‌فرستد).
+    - UA درخواست‌ها فایرفاکس 158 است تا با اثرانگشت BotGuard/SpiderMonkey دیمن
+      waasolver (که فایرفاکسی است) هم‌خوان بماند؛ upstream هم همین می‌فرستد.
     - کوکی‌ها را تازه از مرورگرتان (اکنون در AI Studio لاگین هستید) کپی کنید.
     - کلاینت Set-Cookie های چرخشی گوگل را خودکار اعمال و در session.json ذخیره می‌کند؛
       اگر session باز هم باطل شد، دوباره از مرورگر کوکی تازه بدهید.
@@ -43,8 +48,10 @@ LIST_MODELS_URL = RPC_BASE + "ListModels"
 
 # کلید عمومی صفحه AI Studio (WIu0Nc) — در صورت چرخش، از صفحه با کوکی خودتان بخوانید
 DEFAULT_API_KEY = "AIzaSyDdP816MREB3SkjZO04QXbjsigfcI0GWOs"
-USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-              "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
+# UA فایرفاکس، هم‌راستا با اثرانگشت SpiderMonkey/BotGuard دیمن waasolver
+# (upstream AIStudio2API هم روی همه‌ی RPCها UA فایرفاکس می‌فرستد)
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:158.0) Gecko/20100101 "
+              "Firefox/158.0")
 
 # پوشه‌ی همین فایل: کوکی‌ها و session کنارش می‌مانند
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -121,20 +128,30 @@ class CookieState:
 
     REQUIRED = ("SAPISID", "__Secure-1PSID", "__Secure-3PSID")
 
-    def __init__(self, initial: dict, path: str = DEFAULT_SESSION_FILE):
+    def __init__(self, initial: dict, path: str = DEFAULT_SESSION_FILE, source: str = None):
         self.cookies = dict(initial)
         self.path = path
+        # مسیر فایل کوکی (اگر کوکی از فایل خوانده شده) برای مقایسه‌ی تازگی با session.json
+        self.source = source
         self._load(path)
 
     def _load(self, path):
-        if os.path.exists(path):
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    saved = json.load(f)
-                # فقط کوکی‌های تازه‌تر را نگه می‌داریم؛ فایل منبع حقیقت است
-                self.cookies.update(saved)
-            except Exception:
-                pass
+        if not os.path.exists(path):
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+        except Exception:
+            return
+        if not isinstance(saved, dict):
+            return
+        # session.json فقط وقتی اعمال می‌شود که از فایل کوکی تازه‌تر باشد؛
+        # وگرنه بعد از تعویض کوکی، مقادیر کهنه‌ی session.json روی کوکیِ تازه
+        # می‌نشیند و session همچنان باطل دیده می‌شود (فایل منبع حقیقت است).
+        if self.source and os.path.exists(self.source) and \
+                os.path.getmtime(path) <= os.path.getmtime(self.source):
+            return
+        self.cookies.update(saved)
 
     def save(self):
         try:
@@ -203,6 +220,7 @@ class AIStudioClient:
                  solver="http://127.0.0.1:8787", api_key=DEFAULT_API_KEY,
                  proxy=None, timeout=180):
         source = cookie_header
+        loaded_from = None
         if not source and cookie_file:
             if not os.path.exists(cookie_file):
                 # نام رایج دیگر (cookie.txt) هم امتحان شود
@@ -212,12 +230,13 @@ class AIStudioClient:
             if os.path.exists(cookie_file):
                 with open(cookie_file, "r", encoding="utf-8") as f:
                     source = f.read()
+                loaded_from = cookie_file
         if not source:
             raise SystemExit(
                 f"خطا: کوکی داده نشد — فایل «{os.path.basename(cookie_file)}» کنار اسکریپت نیست.\n"
                 "یا فایل کوکی را «cookies.txt» نام‌گذاری کنید، یا با --cookie-file بدهید،"
                 " یا با افزونه‌ی مرورگر --cookie بفرستید.")
-        self.state = CookieState(parse_cookie_header(source))
+        self.state = CookieState(parse_cookie_header(source), source=loaded_from)
         self.state.validate()
         self.solver = solver.rstrip("/")
         self.api_key = api_key
@@ -248,12 +267,20 @@ class AIStudioClient:
         return "v1_" + base64.b64encode(str(uuid.uuid4()).encode()).decode()
 
     def _base_headers(self, visit_id=None) -> dict:
+        # هدر cookie مثل مرورگر با هر RPC فرستاده می‌شود — بدون آن endpoint با
+        # HTTP 401 «CREDENTIALS_MISSING» جواب می‌دهد (upstream هم همیشه Cookie
+        # می‌فرستد؛ SAPISIDHASH به‌تنهایی کافی نیست).
         headers = {
             "accept": "*/*",
+            "accept-language": "en-US,en;q=0.5",
             "authorization": self.auth_header(),
             "content-type": "application/json+protobuf",
+            "cookie": self.state.header(),
             "origin": ORIGIN,
             "referer": ORIGIN + "/",
+            "sec-fetch-dest": "empty",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-site": "same-site",
             "user-agent": USER_AGENT,
             "x-goog-api-key": self.api_key,
             "x-goog-authuser": "0",

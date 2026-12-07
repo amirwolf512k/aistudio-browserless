@@ -17,6 +17,7 @@
 | `waasolver-linux-arm64` | لینوکس + **اندروید (Termux)** | ARM 64-bit (arm64/aarch64) |
 
 > - هر سه باینری **completely static** هستند (نیازی به نصب هیچ کتابخانه‌ای نیست).
+> - از **v1.0.2** باینری‌ها با UPX فشرده می‌شوند — حدود **۶۳٪ سبک‌تر** (ویندوز: ~۵۸MB → ~۲۲MB). اگر آنتی‌ویروس روی نسخه‌ی فشرده خطای مثبت کاذب داد، فایل `-full` (بدون فشرده‌سازی) را از همان Release بردارید.
 > - **افزونه‌ی مرورگر:** `aistudio-cookie-extension.zip` را هم از Releases بگیرید (کوکی‌گیر با یک کلیک — راهنمای پایین).
 > - برای **اندروید**: نسخه‌ی `linux-arm64` را در Termux اجرا کنید (راهنمای پایین).
 > - معماری‌های `arm` (32 بیتی)، `386` (x86 قدیمی) و `windows-arm64` مقدور نیستند چون کتابخانه‌ی پیش‌ساخته‌ی SpiderMonkey برای آن‌ها منتشر نشده (توضیح پایین).
@@ -180,6 +181,7 @@ for delta in client.chat_stream([{"role": "user", "content": "یک شعر بگو
 | نشانه | معنا و راه‌حل |
 | --- | --- |
 | `Isolated sign-in session expired` / ریدایرکت به `accounts.google.com` | کوکی‌ها باطل شده؛ با دکمه‌ی «ارسال به waasolver» افزونه کوکی تازه بفرستید (یا از DevTools) |
+| HTTP 401 `CREDENTIALS_MISSING` | نسخه‌ی قدیمی کلاینت که هدر `Cookie` نمی‌فرستد — `aistudio_client.py` را از main (v1.0.2+) جایگزین کنید |
 | HTTP 403 `Region not supported.` | IP در منطقه‌ی پشتیبانی‌نشده (ایران، هنگ‌کنگ، ...)؛ پروکسی منطقه‌ی مجاز بگذارید |
 | HTTP 403 با کد ۷ | proof رد شد — یک بار دیگر تلاش کنید؛ اگر تکرار شد کوکی تازه بدهید |
 | خطای waasolver در کلاینت | دیمن اجرا نیست؛ مرحله‌ی ۲ را اجرا کنید |
@@ -205,7 +207,7 @@ cp src/waasolver-main.go AIStudio2API/cmd/waasolver/main.go
 ```
 
 سپس با zig/llvm-mingw و کتابخانه‌های پیش‌ساخته‌ی SpiderMonkey (مثل workflow همین ریپو):
-`.github/workflows/build.yml` را ببینید — روی GitHub Actions خودش همه‌ی نسخه‌ها را می‌سازد؛ برای build محلی همان دستورها را بدون Actions اجرا کنید.
+`.github/workflows/build.yml` را ببینید — روی GitHub Actions خودش همه‌ی نسخه‌ها را می‌سازد و با UPX فشرده می‌کند؛ برای build محلی همان دستورها را بدون Actions اجرا کنید و در پایان اختیاری `upx --best waasolver-...` بزنید.
 
 نسخه‌ی تست‌شده: AIStudio2API v0.3.17 (main @ Dec 2026) + `spidermonkey-v158.0.1-aistudio2api.2` — فایل `src/UPSTREAM-COMMIT` را ببینید.
 
