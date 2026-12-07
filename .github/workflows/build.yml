@@ -41,39 +41,41 @@ jobs:
       - name: Install toolchain and static libraries
         run: |
           set -e
+          TC="$RUNNER_TEMP/tc"
+          mkdir -p "$TC/sm" "$TC/webp"
           # zig (linux targets) + llvm-mingw (windows target)
-          curl -fsSL "https://ziglang.org/download/${ZIG}/zig-$(uname -m)-linux-${ZIG}.tar.xz" | tar -xJ -C /opt
-          mv /opt/zig-* /opt/zig
+          curl -fsSL "https://ziglang.org/download/${ZIG}/zig-$(uname -m)-linux-${ZIG}.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP"/zig-* "$TC/zig"
           if [ "${{ matrix.target }}" = "windows-amd64" ]; then
-            curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64.tar.xz" | tar -xJ -C /opt
-            mv /opt/llvm-mingw-* /opt/llvm-mingw
+            curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
+            mv "$RUNNER_TEMP"/llvm-mingw-* "$TC/llvm-mingw"
           fi
           # SpiderMonkey (و برای ویندوز libwebp) — هر tarball بدون پوشه‌ی ریشه باز می‌شود
-          mkdir -p /opt/libs/sm /opt/libs/webp
-          curl -fsSL "https://github.com/Mag1cFall/firefox/releases/download/${SPIDERMONKEY}/spidermonkey-${SPIDERMONKEY}-${{ matrix.target }}.tar.gz" | tar -xz -C /opt/libs/sm
+          curl -fsSL "https://github.com/Mag1cFall/firefox/releases/download/${SPIDERMONKEY}/spidermonkey-${SPIDERMONKEY}-${{ matrix.target }}.tar.gz" | tar -xz -C "$TC/sm"
           if [ "${{ matrix.target }}" = "windows-amd64" ]; then
-            curl -fsSL "https://github.com/Mag1cFall/libwebp/releases/download/${LIBWEBP}/libwebp-${LIBWEBP}-windows-amd64.tar.gz" | tar -xz -C /opt/libs/webp
+            curl -fsSL "https://github.com/Mag1cFall/libwebp/releases/download/${LIBWEBP}/libwebp-${LIBWEBP}-windows-amd64.tar.gz" | tar -xz -C "$TC/webp"
           fi
-          ls /opt/libs/sm /opt/libs/webp 2>/dev/null
+          ls "$TC"
 
       - name: Build
         working-directory: upstream
         run: |
           set -e
+          TC="$RUNNER_TEMP/tc"
           export CGO_ENABLED=1 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }}
           OUT="waasolver-${{ matrix.target }}"
           case "${{ matrix.target }}" in
             linux-amd64)
-              export CGO_CPPFLAGS="-I/opt/libs/sm/include" CGO_LDFLAGS="-L/opt/libs/sm/lib"
-              export CC="/opt/zig/zig cc -target x86_64-linux-musl" CXX="/opt/zig/zig c++ -target x86_64-linux-musl"
+              export CGO_CPPFLAGS="-I$TC/sm/include" CGO_LDFLAGS="-L$TC/sm/lib"
+              export CC="$TC/zig/zig cc -target x86_64-linux-musl" CXX="$TC/zig/zig c++ -target x86_64-linux-musl"
               go build -trimpath -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$OUT" ./cmd/waasolver ;;
             linux-arm64)
-              export CGO_CPPFLAGS="-I/opt/libs/sm/include" CGO_LDFLAGS="-L/opt/libs/sm/lib"
-              export CC="/opt/zig/zig cc -target aarch64-linux-musl" CXX="/opt/zig/zig c++ -target aarch64-linux-musl"
+              export CGO_CPPFLAGS="-I$TC/sm/include" CGO_LDFLAGS="-L$TC/sm/lib"
+              export CC="$TC/zig/zig cc -target aarch64-linux-musl" CXX="$TC/zig/zig c++ -target aarch64-linux-musl"
               go build -trimpath -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$OUT" ./cmd/waasolver ;;
             windows-amd64)
-              export CGO_CPPFLAGS="-I/opt/libs/sm/include -I/opt/libs/webp/include" CGO_LDFLAGS="-L/opt/libs/sm/lib -L/opt/libs/webp/lib"
-              export CC=/opt/llvm-mingw/bin/x86_64-w64-mingw32-clang CXX=/opt/llvm-mingw/bin/x86_64-w64-mingw32-clang++
+              export CGO_CPPFLAGS="-I$TC/sm/include -I$TC/webp/include" CGO_LDFLAGS="-L$TC/sm/lib -L$TC/webp/lib"
+              export CC=$TC/llvm-mingw/bin/x86_64-w64-mingw32-clang CXX=$TC/llvm-mingw/bin/x86_64-w64-mingw32-clang++
               go build -trimpath -ldflags="-s -w -extldflags '-Wl,--gc-sections -Wl,--icf=safe'" -o "$OUT.exe" ./cmd/waasolver
               OUT="$OUT.exe" ;;
           esac
