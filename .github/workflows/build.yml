@@ -68,11 +68,11 @@ jobs:
             linux-amd64)
               export CGO_CPPFLAGS="-I$TC/sm/include" CGO_LDFLAGS="-L$TC/sm/lib"
               export CC="$TC/zig/zig cc -target x86_64-linux-musl" CXX="$TC/zig/zig c++ -target x86_64-linux-musl"
-              go build -trimpath -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$OUT" ./cmd/waasolver ;;
+              go build -trimpath -ldflags="-s -w -linkmode external -extldflags '-static -Wl,--gc-sections -Wl,--icf=safe'" -o "$OUT" ./cmd/waasolver ;;
             linux-arm64)
               export CGO_CPPFLAGS="-I$TC/sm/include" CGO_LDFLAGS="-L$TC/sm/lib"
               export CC="$TC/zig/zig cc -target aarch64-linux-musl" CXX="$TC/zig/zig c++ -target aarch64-linux-musl"
-              go build -trimpath -ldflags="-s -w -linkmode external -extldflags '-static'" -o "$OUT" ./cmd/waasolver ;;
+              go build -trimpath -ldflags="-s -w -linkmode external -extldflags '-static -Wl,--gc-sections -Wl,--icf=safe'" -o "$OUT" ./cmd/waasolver ;;
             windows-amd64)
               export CGO_CPPFLAGS="-I$TC/sm/include -I$TC/webp/include" CGO_LDFLAGS="-L$TC/sm/lib -L$TC/webp/lib"
               export CC=$TC/llvm-mingw/bin/x86_64-w64-mingw32-clang CXX=$TC/llvm-mingw/bin/x86_64-w64-mingw32-clang++
@@ -80,6 +80,25 @@ jobs:
               OUT="$OUT.exe" ;;
           esac
           ls -la "$OUT"
+
+      - name: Compress (UPX)
+        working-directory: upstream
+        run: |
+          set -e
+          curl -fsSL "https://github.com/upx/upx/releases/download/v5.0.2/upx-5.0.2-amd64_linux.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
+          UPX="$RUNNER_TEMP/upx-5.0.2-amd64_linux/upx"
+          for f in waasolver-linux-amd64 waasolver-linux-arm64 waasolver-windows-amd64.exe; do
+            if [ -f "$f" ]; then
+              case "$f" in
+                *.exe) full="${f%.exe}-full.exe" ;;
+                *)     full="$f-full" ;;
+              esac
+              cp "$f" "$full"
+              "$UPX" --best -q "$f"
+              "$UPX" -t "$f"
+              ls -la "$f" "$full"
+            fi
+          done
 
       - uses: actions/upload-artifact@v4
         with:
