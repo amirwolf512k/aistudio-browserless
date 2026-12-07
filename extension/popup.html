@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>AI Studio Cookie Export</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <div class="logo">🍪</div>
+  <div>
+    <h1>کوکی‌گیر AI Studio</h1>
+    <p class="sub">Google AI Studio — بدون DevTools</p>
+  </div>
+</header>
+
+<section id="status" class="card">
+  <div id="statusDot" class="dot loading"></div>
+  <div class="statusText">
+    <div id="statusTitle">در حال خواندن کوکی‌ها…</div>
+    <div id="statusDetail"></div>
+  </div>
+</section>
+
+<section id="cookieList" class="card hidden">
+  <div class="row">
+    <span>تعداد کوکی</span><b id="cookieCount">0</b>
+  </div>
+  <div class="row">
+    <span>کوکی‌های لازم</span><b id="requiredOk">—</b>
+  </div>
+  <div class="hint" id="missingHint"></div>
+</section>
+
+<button id="btnSend" class="btn primary">
+  <span class="btnTitle">ارسال به waasolver</span>
+  <span class="btnSub">تعویض کوکی دیمن در حال اجرا — بدون ری‌استارت</span>
+</button>
+
+<div class="grid">
+  <button id="btnCopy" class="btn">
+    <span class="btnTitle">کپی هدر Cookie</span>
+    <span class="btnSub">یک خط، آماده‌ی ‎-cookie</span>
+  </button>
+  <button id="btnDownload" class="btn">
+    <span class="btnTitle">دانلود cookies.txt</span>
+    <span class="btnSub">قالب Netscape</span>
+  </button>
+  <button id="btnJson" class="btn">
+    <span class="btnTitle">کپی JSON</span>
+    <span class="btnSub">قالب Cookie-Editor</span>
+  </button>
+  <button id="btnOpen" class="btn">
+    <span class="btnTitle">باز کردن AI Studio</span>
+    <span class="btnSub">برای لاگین تازه</span>
+  </button>
+</div>
+
+<div id="toast" class="hidden"></div>
+<footer>
+  دیمن روی <code>127.0.0.1:8787</code> باید در حال اجرا باشد — راهنما در README ریپو
+</footer>
+<script src="popup.js"></script>
+</body>
+</html>

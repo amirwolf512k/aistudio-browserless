@@ -1,15 +1,21 @@
-// waasolver 以 AI Studio 账户 Cookie 在进程内运行官方 WAA BotGuard VM（SpiderMonkey），
-// 通过本机 HTTP 接口为 GenerateContent 请求生成 fresh proof，全程不需要浏览器。
+// waasolver runs the official WAA BotGuard VM (SpiderMonkey) in-process with an
+// AI Studio account cookie and serves fresh proofs for GenerateContent requests
+// over a local HTTP interface — no browser involved.
 //
 //	./waasolver -cookie-file cookies.txt -listen 127.0.0.1:8787
 //
-// 接口：
+// Endpoints:
 //
-//	GET  /health          {"ok":true}
-//	POST /proof           {"body":[...wire GenerateContent 数组（不含 proof）]}
+//	GET  /health          {"ok":true,"ready":true}
+//	POST /proof           {"body":[...GenerateContent wire array (without proof)]}
 //	                     → {"proof":"!...","digest":"...","prompt":"..."}
-//	POST /prompt          {"prompt":"...","digest":"<可选 sha256 hex>"}
+//	POST /prompt          {"prompt":"...","digest":"<optional sha256 hex>"}
 //	                     → {"proof":"!...","digest":"..."}
+//	POST /cookie          {"cookie":"<Cookie header | Cookie-Editor JSON | Netscape cookies.txt>"}
+//	                     swaps the account cookie and rebuilds the VM without a restart
+//
+// Logs and HTTP error messages are emitted in English (internal Chinese messages
+// are translated through the embedded i18n catalog; -lang selects another locale).
 package main
 
 import (
@@ -26,12 +32,16 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/Mag1cFall/AIStudio2API/internal/aistudio"
 	"github.com/Mag1cFall/AIStudio2API/internal/camoufoxnative"
+	"github.com/Mag1cFall/AIStudio2API/internal/i18n"
 )
 
 type proofRequest struct {
@@ -40,27 +50,73 @@ type proofRequest struct {
 	Digest string          `json:"digest"`
 }
 
+// service holds the live solver and rebuilds it when the account cookie changes.
+type service struct {
+	mu      sync.Mutex
+	solver  *aistudio.ProofSolver
+	options aistudio.ProofSolverOptions
+
+	rebuilding bool
+	lastError  string
+	lang       string
+}
+
+// current returns the live solver, or nil while (re)building.
+func (svc *service) current() *aistudio.ProofSolver {
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	return svc.solver
+}
+
+// translate converts an internal Chinese message into the daemon language.
+func (svc *service) translate(text string) string {
+	return i18n.Translate(svc.lang, text)
+}
+
 func main() {
-	listen := flag.String("listen", "127.0.0.1:8787", "HTTP 监听地址")
-	dataDir := flag.String("data", "waasolver-data", "账户与解释器缓存目录")
-	cookie := flag.String("cookie", "", "Cookie 请求头（单行）")
-	cookieFile := flag.String("cookie-file", "", "Cookie 文件：请求头一行、扩展导出 JSON 或 Netscape cookies.txt")
-	stateFile := flag.String("state", "", "已存在的 storage-state.json 路径（默认 auth/<label>/storage-state.json）")
-	label := flag.String("label", "default", "账户目录名")
-	model := flag.String("model", "gemini-2.5-flash", "页面载入使用的模型 ID")
-	locale := flag.String("locale", "en-US", "账户语言")
-	timezone := flag.String("timezone", "UTC", "账户时区")
-	proxy := flag.String("proxy", "", "HTTP、HTTPS 或 SOCKS5 代理")
-	authUser := flag.Int("authuser", 0, "Google 多账户会话序号")
-	timeout := flag.Duration("timeout", 5*time.Minute, "VM 一次 proof 的期限")
-	skipPage := flag.Bool("skip-page", false, "调试：跳过官网页面载入直接创建 VM（proof 可能被上游拒绝）")
+	listen := flag.String("listen", "127.0.0.1:8787", "HTTP listen address")
+	dataDir := flag.String("data", "waasolver-data", "directory for account state and interpreter cache")
+	cookie := flag.String("cookie", "", "Cookie request header (single line)")
+	cookieFile := flag.String("cookie-file", "", "Cookie file: request header, Cookie-Editor JSON export or Netscape cookies.txt")
+	stateFile := flag.String("state", "", "path to an existing storage-state.json (default auth/<label>/storage-state.json)")
+	label := flag.String("label", "default", "account directory name")
+	model := flag.String("model", "gemini-2.5-flash", "model ID used for the page load")
+	locale := flag.String("locale", "en-US", "account locale")
+	timezone := flag.String("timezone", "UTC", "account timezone")
+	proxy := flag.String("proxy", "", "HTTP, HTTPS or SOCKS5 proxy for the account egress")
+	authUser := flag.Int("authuser", 0, "Google multi-account session number")
+	timeout := flag.Duration("timeout", 5*time.Minute, "deadline for one proof")
+	skipPage := flag.Bool("skip-page", false, "debug: skip the site page load and create the VM directly (proof may be rejected upstream)")
+	lang := flag.String("lang", "en", "log and error language: "+strings.Join(i18n.Locales, ", "))
 	flag.Parse()
+
+	if !slices.Contains(i18n.Locales, *lang) {
+		fatal(*lang, fmt.Errorf("unsupported language (use one of %s)", strings.Join(i18n.Locales, ", ")))
+	}
+	// All package-level logs (internal packages included) get their message and
+	// string attributes translated, so embedded Chinese messages come out in -lang.
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+			if len(groups) > 0 {
+				return attr
+			}
+			if attr.Key == slog.MessageKey || attr.Key == "error" {
+				return slog.String(attr.Key, i18n.Translate(*lang, attr.Value.String()))
+			}
+			if attr.Value.Kind() == slog.KindString {
+				if text := attr.Value.String(); hasHan(text) {
+					return slog.String(attr.Key, i18n.Translate(*lang, text))
+				}
+			}
+			return attr
+		},
+	})))
 
 	if *stateFile == "" {
 		*stateFile = filepath.Join(*dataDir, "auth", *label, "storage-state.json")
 	}
 	if err := os.MkdirAll(filepath.Dir(*stateFile), 0o700); err != nil {
-		fatal("创建账户目录", err)
+		fatal("create account directory", err)
 	}
 
 	if *cookie != "" || *cookieFile != "" {
@@ -68,24 +124,20 @@ func main() {
 		if text == "" {
 			raw, err := os.ReadFile(*cookieFile)
 			if err != nil {
-				fatal("读取 Cookie 文件", err)
+				fatal("read cookie file", err)
 			}
 			text = string(raw)
 		}
-		state, err := aistudio.ParseCookieText(text)
-		if err != nil {
-			fatal("解析 Cookie", err)
+		if err := saveCookieState(*stateFile, text); err != nil {
+			fatal("import cookie", err)
 		}
-		if err := aistudio.WriteStorageState(*stateFile, state); err != nil {
-			fatal("保存 storage state", err)
-		}
-		slog.Info("已从 Cookie 保存账户状态", "path", *stateFile)
+		slog.Info("account state saved from cookie", "path", *stateFile)
 	}
 	if _, err := os.Stat(*stateFile); err != nil {
-		fatal("缺少账户状态，请用 -cookie 或 -state 提供", err)
+		fatal("missing account state — provide it with -cookie, -cookie-file or -state", err)
 	}
 
-	options := camoufoxnative.Options{
+	page := camoufoxnative.Options{
 		StorageStatePath: *stateFile,
 		Model:            *model,
 		Locale:           *locale,
@@ -93,44 +145,50 @@ func main() {
 		Proxy:            strings.TrimSpace(*proxy),
 		AuthUser:         *authUser,
 		StartupProgress: func(stage camoufoxnative.StartupStage) {
-			slog.Info("启动", "stage", string(stage))
+			slog.Info("startup", "stage", string(stage))
 		},
 	}
+	svc := &service{options: aistudio.ProofSolverOptions{Page: page, SkipPage: *skipPage}, lang: *lang}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	slog.Info("正在启动 WAA VM（载入页面、Waa/Create、解释器、BotGuard 程序）…")
+	slog.Info("starting WAA VM (loading page, Waa/Create, interpreter, BotGuard program)…")
 	started := time.Now()
-	solver, err := aistudio.NewProofSolver(ctx, aistudio.ProofSolverOptions{
-		Page:     options,
-		SkipPage: *skipPage,
-	})
+	solver, err := aistudio.NewProofSolver(ctx, svc.options)
 	if err != nil {
-		fatal("启动 WAA VM", err)
+		fatal("start WAA VM", err)
 	}
-	slog.Info("WAA VM 就绪", "took", time.Since(started).Round(time.Millisecond), "api_key", solver.APIKey())
-	defer solver.Close()
+	svc.solver = solver
+	slog.Info("WAA VM ready", "took", time.Since(started).Round(time.Millisecond), "api_key", solver.APIKey())
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		svc.mu.Lock()
+		ready, rebuilding, lastError := svc.solver != nil, svc.rebuilding, svc.lastError
+		svc.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "ready": ready, "rebuilding": rebuilding, "error": svc.translate(lastError)})
 	})
 	mux.HandleFunc("POST /proof", func(w http.ResponseWriter, r *http.Request) {
 		var request proofRequest
 		if err := json.NewDecoder(io.LimitReader(r.Body, 32<<20)).Decode(&request); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求不是 JSON: " + err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "request is not JSON: " + err.Error()})
 			return
 		}
 		if len(request.Body) == 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少 body（GenerateContent wire 数组）"})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing body (GenerateContent wire array)"})
+			return
+		}
+		solver := svc.current()
+		if solver == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "WAA VM is (re)starting, retry shortly"})
 			return
 		}
 		callCtx, cancel := context.WithTimeout(r.Context(), *timeout)
 		defer cancel()
 		proof, prompt, digest, err := solver.SolveBody(callCtx, request.Body)
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": svc.translate(err.Error())})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"proof": proof, "digest": digest, "prompt": prompt})
@@ -138,26 +196,72 @@ func main() {
 	mux.HandleFunc("POST /prompt", func(w http.ResponseWriter, r *http.Request) {
 		var request proofRequest
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&request); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求不是 JSON: " + err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "request is not JSON: " + err.Error()})
 			return
 		}
 		if strings.TrimSpace(request.Prompt) == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "缺少 prompt"})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing prompt"})
 			return
 		}
 		digest := strings.ToLower(strings.TrimSpace(request.Digest))
 		if digest == "" {
-			sum := sha256Hex(request.Prompt)
-			digest = sum
+			digest = sha256Hex(request.Prompt)
+		}
+		solver := svc.current()
+		if solver == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "WAA VM is (re)starting, retry shortly"})
+			return
 		}
 		callCtx, cancel := context.WithTimeout(r.Context(), *timeout)
 		defer cancel()
 		proof, err := solver.SolveProof(callCtx, digest, request.Prompt, nil)
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": svc.translate(err.Error())})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"proof": proof, "digest": digest, "prompt": request.Prompt})
+	})
+	// POST /cookie swaps the account cookie (any format ParseCookieText accepts)
+	// and rebuilds the VM so the browser extension can refresh a dead session
+	// without restarting the daemon.
+	mux.HandleFunc("POST /cookie", func(w http.ResponseWriter, r *http.Request) {
+		text := cookieRequestText(r)
+		if strings.TrimSpace(text) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing cookie"})
+			return
+		}
+		if err := saveCookieState(*stateFile, text); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "parse cookie: " + svc.translate(err.Error())})
+			return
+		}
+		svc.mu.Lock()
+		if svc.rebuilding {
+			svc.mu.Unlock()
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "rebuild already in progress"})
+			return
+		}
+		previous := svc.solver
+		svc.solver, svc.rebuilding, svc.lastError = nil, true, ""
+		svc.mu.Unlock()
+		if previous != nil {
+			previous.Close()
+		}
+		slog.Info("cookie replaced, rebuilding WAA VM…")
+		started := time.Now()
+		solver, err := aistudio.NewProofSolver(r.Context(), svc.options)
+		svc.mu.Lock()
+		svc.rebuilding = false
+		if err != nil {
+			svc.lastError = err.Error()
+			svc.mu.Unlock()
+			slog.Error("WAA VM rebuild failed", "error", err)
+			writeJSON(w, http.StatusBadGateway, map[string]any{"error": svc.translate(err.Error()), "ready": false})
+			return
+		}
+		svc.solver = solver
+		svc.mu.Unlock()
+		slog.Info("WAA VM ready", "took", time.Since(started).Round(time.Millisecond))
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "cookie imported, WAA VM rebuilt", "ready": true})
 	})
 
 	server := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 30 * time.Second}
@@ -167,10 +271,37 @@ func main() {
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 	}()
-	slog.Info("waasolver 已就绪", "listen", *listen, "endpoints", "GET /health, POST /proof, POST /prompt")
+	slog.Info("waasolver ready", "listen", *listen, "endpoints", "GET /health, POST /proof, POST /prompt, POST /cookie")
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		fatal("HTTP 服务", err)
+		fatal("HTTP server", err)
 	}
+}
+
+// cookieRequestText reads the cookie from {"cookie":"..."} JSON or a raw body.
+func cookieRequestText(r *http.Request) string {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		return ""
+	}
+	text := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(text, "{") {
+		var payload struct {
+			Cookie string `json:"cookie"`
+		}
+		if json.Unmarshal(raw, &payload) == nil && payload.Cookie != "" {
+			return payload.Cookie
+		}
+	}
+	return text
+}
+
+// saveCookieState parses any supported cookie text and persists the storage state.
+func saveCookieState(stateFile, text string) error {
+	state, err := aistudio.ParseCookieText(text)
+	if err != nil {
+		return err
+	}
+	return aistudio.WriteStorageState(stateFile, state)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -179,13 +310,23 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-// sha256Hex 返回文本的 SHA-256 小写十六进制摘要
+// sha256Hex returns the lowercase hex SHA-256 digest of text.
 func sha256Hex(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
 }
 
 func fatal(message string, err error) {
-	fmt.Fprintf(os.Stderr, "waasolver: %s: %v\n", message, err)
+	fmt.Fprintf(os.Stderr, "waasolver: %s: %v\n", message, i18n.Translate("en", err.Error()))
 	os.Exit(1)
+}
+
+// hasHan reports whether text contains a Han character.
+func hasHan(text string) bool {
+	for _, r := range text {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
 }

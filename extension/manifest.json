@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "AI Studio Cookie Export",
+  "short_name": "AIStudio Cookie",
+  "version": "1.0.0",
+  "description": "کوکی‌های لاگین Google AI Studio را با یک کلیک بگیرید: کپی هدر Cookie، دانلود cookies.txt یا ارسال مستقیم به waasolver — Grab AI Studio login cookies in one click.",
+  "permissions": ["cookies", "downloads"],
+  "host_permissions": [
+    "*://*.google.com/*",
+    "http://127.0.0.1:8787/*",
+    "http://localhost:8787/*"
+  ],
+  "action": {
+    "default_title": "AI Studio Cookie Export",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

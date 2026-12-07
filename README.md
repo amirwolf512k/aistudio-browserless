@@ -17,6 +17,7 @@
 | `waasolver-linux-arm64` | لینوکس + **اندروید (Termux)** | ARM 64-bit (arm64/aarch64) |
 
 > - هر سه باینری **completely static** هستند (نیازی به نصب هیچ کتابخانه‌ای نیست).
+> - **افزونه‌ی مرورگر:** `aistudio-cookie-extension.zip` را هم از Releases بگیرید (کوکی‌گیر با یک کلیک — راهنمای پایین).
 > - برای **اندروید**: نسخه‌ی `linux-arm64` را در Termux اجرا کنید (راهنمای پایین).
 > - معماری‌های `arm` (32 بیتی)، `386` (x86 قدیمی) و `windows-arm64` مقدور نیستند چون کتابخانه‌ی پیش‌ساخته‌ی SpiderMonkey برای آن‌ها منتشر نشده (توضیح پایین).
 > - `darwin-arm64` هم همین‌طور — برای مک، upstream روی خود macOS بیلد می‌کند.
@@ -45,11 +46,19 @@ AI Studio برای هر درخواست `GenerateContent` چند لایه محا�
 
 ## راه‌اندازی — ویندوز / لینوکس
 
-### ۱) گرفتن کوکی تازه
+### ۱) گرفتن کوکی تازه — با افزونه‌ی مرورگر (پیشنهادی)
 
-در همان مرورگری که الان در AI Studio لاگین هستید: `F12` → تب **Network** → رفرش صفحه → روی اولین درخواست به `aistudio.google.com` کلیک کنید → مقدار کامل هدر `Cookie:` را کپی کنید و در فایل `cookies.txt` کنار waasolver ذخیره کنید (یک خط).
+سریع‌ترین راه، افزونه‌ی همین ریپو است (پوشه‌ی `extension/` یا فایل `aistudio-cookie-extension.zip` در Releases):
 
-> ⚠️ کوکی تازه بگیرید. کلاینت چرخش Set-Cookie گوگل را خودکار اعمال و در `session.json` ذخیره می‌کند تا session نسوزد؛ ولی اگر یک snapshot کوکی را از IPهای مختلف زیاد مصرف کنید گوگل آن را باطل می‌کند — آن وقت از مرورگر دوباره export کنید.
+1. فایل zip را باز کنید و پوشه را جایی نگه دارید.
+2. در Chrome/Edge به `chrome://extensions` بروید → **Developer mode** را روشن کنید → **Load unpacked** → پوشه را انتخاب کنید.
+3. آیکون 🍪 را بزنید: اگر لاگین باشید، وضعیت سبز می‌شود و سه دکمه دارید:
+   - **ارسال به waasolver** — کوکی را مستقیم به دیمنِ در حال اجرا می‌فرستد (تعویض زنده، بدون ری‌استارت) ✨
+   - **کپی هدر Cookie** / **دانلود cookies.txt** — برای اولین اجرا با `-cookie`/`-cookie-file`
+
+**راه قدیمی (بدون افزونه):** در همان مرورگری که در AI Studio لاگین هستید: `F12` → تب **Network** → رفرش صفحه → روی اولین درخواست به `aistudio.google.com` کلیک کنید → مقدار کامل هدر `Cookie:` را کپی کنید و در فایل `cookies.txt` کنار waasolver ذخیره کنید (یک خط).
+
+> ⚠️ کوکی تازه بگیرید. کلاینت چرخش Set-Cookie گوگل را خودکار اعمال و در `session.json` ذخیره می‌کند تا session نسوزد؛ ولی اگر یک snapshot کوکی را از IPهای مختلف زیاد مصرف کنید گوگل آن را باطل می‌کند — آن وقت با یک کلیکِ دکمه‌ی افزونه کوکی تازه بفرستید.
 
 ### ۲) اجرای دیمن proof
 
@@ -64,11 +73,14 @@ chmod +x waasolver-linux-amd64
 ./waasolver-linux-amd64 -cookie-file cookies.txt -listen 127.0.0.1:8787
 ```
 
-وقتی این خط را دیدید آماده است (就绪 = آماده):
+وقتی این خط را دیدید آماده است:
 
 ```
-WAA VM 就绪 ...  waasolver 已就绪 listen=127.0.0.1:8787
+msg="WAA VM ready" took=1.8s api_key=""
+msg="waasolver ready" listen=127.0.0.1:8787 endpoints="GET /health, POST /proof, POST /prompt, POST /cookie"
 ```
+
+> همه‌ی لاگ‌ها و پیام‌های خطا **انگلیسی** هستند؛ پیام‌های داخلی چینی از طریق کاتالوگ i18n خودکار ترجمه می‌شوند. با `-lang` می‌توانید زبان دیگری بگذارید (`zh-CN`, `en`, `ja`, ...).
 
 ### ۳) کلاینت پایتون
 
@@ -111,7 +123,7 @@ python aistudio_client.py "سلام از اندروید"
 ```
 
 نکته‌ها:
-- کوکی‌ها را روی گوشی چطور بگیرید؟ در مرورگر دسکتاپ export کنید و فایل `cookies.txt` را به گوشی منتقل کنید؛ یا در Termux با `termux-setup-storage` از پوشه‌ی Download بخوانید.
+- کوکی‌ها را روی گوشی چطور بگیرید؟ ساده‌ترین راه: افزونه را روی مرورگر دسکتاپ نصب کنید، کوکی بگیرید و با «ارسال به waasolver» به دیمنِ روی PC بفرستید — گوشی فقط کلاینت است و کوکی لازم ندارد. (اگر دیمن روی خود گوشی است: فایل `cookies.txt` را با `termux-setup-storage` از پوشه‌ی Download بخوانید.)
 - اگر VPN لازم دارید، پرچم `-proxy socks5://127.0.0.1:PORT` (پورت VPN خودتان) را به هر دو ابزار بدهید.
 - دیمن روی گوشی هم می‌تواند proof بدهد به کلاینت‌های دیگر دستگاه‌های هم‌شبکه — ولی عملاً بهتر است waasolver روی PC بماند و گوشی فقط کلاینت باشد (`--solver http://IP-PC:8787`)؛ باتری و پایداری.
 
@@ -145,9 +157,19 @@ for delta in client.chat_stream([{"role": "user", "content": "یک شعر بگو
 | `-model` | `gemini-2.5-flash` | مدل صفحه (فقط URL؛ هر مدل فهرست‌شده کار می‌کند) |
 | `-proxy` | — | `http://...` یا `socks5://...` برای خروجی حساب |
 | `-listen` | `127.0.0.1:8787` | آدرس HTTP دیمن (برای دسترسی LAN: `0.0.0.0:8787` — فقط در شبکه‌ی مطمئن!) |
+| `-lang` | `en` | زبان لاگ‌ها و پیام‌های خطا: `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de` |
 | `-locale` / `-timezone` | `en-US` / `UTC` | زبان/زمان‌بندی اثرانگشت Firefox حساب |
 | `-label` / `-authuser` | `default` / `0` | نام پوشه‌ی حساب / شماره‌ی `/u/N` |
 | `-skip-page` | خاموش | **فقط دیباگ** — proof ممکن است رد شود |
+
+**اندپوینت‌های دیمن:**
+
+| اندپوینت | کار |
+| --- | --- |
+| `GET /health` | `{"ok":true,"ready":true,"rebuilding":false,"error":""}` |
+| `POST /proof` | proof برای بدنه‌ی کامل GenerateContent (کلاینت از همین استفاده می‌کند) |
+| `POST /prompt` | proof برای یک متن ساده + digest دلخواه |
+| `POST /cookie` | تعویض زنده‌ی کوکی بدون ری‌استارت — افزونه از همین استفاده می‌کند: `{"cookie":"SID=...; SAPISID=..."}` |
 
 **دسترسی از راه دور:** اگر دیمن را روی `0.0.0.0` بگذارید هر کسی در شبکه می‌تواند با حساب شما proof بگیرد؛ ترجیحاً همان localhost + تونل (مثلاً `ssh -L`) استفاده کنید.
 
@@ -155,10 +177,11 @@ for delta in client.chat_stream([{"role": "user", "content": "یک شعر بگو
 
 | نشانه | معنا و راه‌حل |
 | --- | --- |
-| `隔离登录态失效` / ریدایرکت به `accounts.google.com` | کوکی‌ها باطل شده؛ از مرورگر تازه export کنید |
+| `Isolated sign-in session expired` / ریدایرکت به `accounts.google.com` | کوکی‌ها باطل شده؛ با دکمه‌ی «ارسال به waasolver» افزونه کوکی تازه بفرستید (یا از DevTools) |
 | HTTP 403 `Region not supported.` | IP در منطقه‌ی پشتیبانی‌نشده (ایران، هنگ‌کنگ، ...)؛ پروکسی منطقه‌ی مجاز بگذارید |
 | HTTP 403 با کد ۷ | proof رد شد — یک بار دیگر تلاش کنید؛ اگر تکرار شد کوکی تازه بدهید |
 | خطای waasolver در کلاینت | دیمن اجرا نیست؛ مرحله‌ی ۲ را اجرا کنید |
+| `WAA VM is (re)starting, retry shortly` | دیمن در حال ساخت VM است (مثلاً همین الان کوکی عوض شده) — چند ثانیه بعد دوباره |
 | بعد از ساعت‌ها کار | VM هر ۱۲ ساعت خودش را بازسازی می‌کند؛ اگر خطا ماند دیمن را ری‌استارت کنید |
 
 ## محدودیت‌ها
@@ -198,4 +221,8 @@ MIT — بر پایه‌ی [AIStudio2API](https://github.com/Mag1cFall/AIStudio2
 
 ## English quick notes
 
-Browserless client for Google AI Studio (no API key). Run `waasolver` (SpiderMonkey BotGuard WAA-proof daemon) with your `cookies.txt`, then use `aistudio_client.py`. Binaries: `windows-amd64`, `linux-amd64`, `linux-arm64` (also Android via Termux). arm32/386/windows-arm64 are impossible until upstream publishes SpiderMonkey builds for them. Details in the Persian sections above.
+Browserless client for Google AI Studio (no API key). Run `waasolver` (SpiderMonkey BotGuard WAA-proof daemon) with your `cookies.txt`, then use `aistudio_client.py`. Binaries: `windows-amd64`, `linux-amd64`, `linux-arm64` (also Android via Termux). arm32/386/windows-arm64 are impossible until upstream publishes SpiderMonkey builds for them.
+
+All daemon logs and error messages are in **English** (internal Chinese strings are auto-translated via the embedded i18n catalog; `-lang` switches the locale).
+
+The **browser extension** (`extension/` folder, Chrome/Edge Manifest V3) reads the AI Studio login cookies with one click — copy the `Cookie` header, download `cookies.txt` (Netscape), or push them straight into the running daemon (`POST /cookie`, hot swap, no restart). Details in the Persian sections above.
